@@ -193,7 +193,7 @@
     "DNS CAA at northwind-bakery.example",
     "DNS DS, DNSKEY, and SOA at northwind-bakery.example (DNSSEC)",
     "One HTTPS GET of https://northwind-bakery.example/ on port 443",
-    "RDAP https://rdap.iana.org/domain/northwind-bakery.example"
+    "RDAP for northwind-bakery.example from the IANA bootstrap file (https://rdap.iana.org/domain/northwind-bakery.example only when that file names no HTTPS registry)"
   ],
   "dkim_selectors": [
     "google"

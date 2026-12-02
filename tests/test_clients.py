@@ -157,7 +157,7 @@ def test_txt_chunks_are_joined_without_a_live_resolver():
     assert found.texts == ["v=spf1 -all"]
 
 
-def test_rdap_parser_is_used_and_http_404_is_an_empty_record():
+def test_rdap_parser_is_used_and_http_404_is_a_lookup_failure():
     body = (
         b'{"events":[{"eventAction":"expiration","eventDate":"2027-01-15T00:00:00Z"}],'
         b'"status":["active"],"entities":[{"roles":["registrar"],"vcardArray":["vcard",'
@@ -203,14 +203,29 @@ def test_rdap_parser_is_used_and_http_404_is_an_empty_record():
     assert [item.id for item in found] == ["CASTALIA-RDAP-OK"]
 
     class Missing(Opener):
+        def __init__(self):
+            self.seen: list[str] = []
+
         def open(self, request, timeout):
+            self.seen.append(request.full_url)
             if request.full_url == "https://data.iana.org/rdap/dns.json":
                 return Response(bootstrap)
             raise urllib.error.HTTPError(request.full_url, 404, "missing", hdrs=None, fp=None)
 
-    empty = lookup_rdap("example.com", opener=Missing())
-    assert empty.error is None
+    missing = Missing()
+    empty = lookup_rdap("example.com", opener=missing)
+    assert missing.seen == [
+        "https://data.iana.org/rdap/dns.json",
+        "https://rdap.registry.example/com/v1/domain/example.com",
+    ]
     assert empty.expiration is None
+    assert empty.source_url == "https://rdap.registry.example/com/v1/domain/example.com"
+    assert empty.error is not None
+    assert "HTTP 404" in empty.error
+    assert "not graded" in empty.error
+    found, diagnostics = check_rdap(empty, datetime(2026, 1, 1, tzinfo=UTC))
+    assert found == []
+    assert diagnostics == [empty.error]
 
 
 def test_rdap_bootstrap_picks_the_tld_registry():
@@ -231,29 +246,85 @@ def test_rdap_bootstrap_picks_the_tld_registry():
     assert rdap_base_for("example.zz", bootstrap) is None
 
 
-@pytest.mark.parametrize("failure", ["http-404", "offline", "not-json", "http-only"])
-def test_bootstrap_failure_is_not_reported_as_no_expiration(failure):
+_BOOTSTRAP = (
+    b'{"services":[[["zz"],["http://rdap.example/rdap/"]],'
+    b'[["com"],["https://rdap.registry.example/com/v1/"]]]}'
+)
+_DOMAIN = (
+    b'{"objectClassName":"domain","ldhName":"example.com",'
+    b'"events":[{"eventAction":"expiration","eventDate":"2028-02-24T20:54:53Z"}]}'
+)
+_ERROR_DOC = b'{"errorCode":404,"title":"Not Found","description":["Domain not found"]}'
+
+
+class _Body:
+    def __init__(self, payload: bytes, url: str):
+        self._body = payload
+        self._url = url
+
+    def geturl(self):
+        return self._url
+
+    def read(self, limit):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def test_registry_error_document_is_a_lookup_failure():
     seen: list[str] = []
-    bootstrap = (
-        b'{"services":[[["zz"],["http://rdap.example/rdap/"]],'
-        b'[["com"],["https://rdap.registry.example/com/v1/"]]]}'
-    )
 
-    class Response:
-        def __init__(self, payload: bytes):
-            self._body = payload
+    class Opener:
+        def open(self, request, timeout):
+            seen.append(request.full_url)
+            if request.full_url == "https://data.iana.org/rdap/dns.json":
+                return _Body(_BOOTSTRAP, request.full_url)
+            return _Body(_ERROR_DOC, "https://rdap.registry.example/com/v1/domain/example.com")
 
-        def geturl(self):
-            return "https://data.iana.org/rdap/dns.json"
+    snapshot = lookup_rdap("example.com", opener=Opener())
+    assert seen == [
+        "https://data.iana.org/rdap/dns.json",
+        "https://rdap.registry.example/com/v1/domain/example.com",
+    ]
+    assert "rdap.iana.org" not in "".join(seen)
+    assert snapshot.expiration is None
+    assert snapshot.source_url == "https://rdap.registry.example/com/v1/domain/example.com"
+    assert snapshot.error is not None
+    assert "error (404)" in snapshot.error
+    found, diagnostics = check_rdap(snapshot, datetime(2026, 12, 2, tzinfo=UTC))
+    assert found == []
+    assert diagnostics == [snapshot.error]
 
-        def read(self, limit):
-            return self._body
 
-        def __enter__(self):
-            return self
+def test_a_record_with_no_expiration_event_is_still_reported():
+    class Opener:
+        def open(self, request, timeout):
+            if request.full_url == "https://data.iana.org/rdap/dns.json":
+                return _Body(_BOOTSTRAP, request.full_url)
+            return _Body(b'{"objectClassName":"domain","ldhName":"example.com"}', request.full_url)
 
-        def __exit__(self, *args):
-            return False
+    snapshot = lookup_rdap("example.com", opener=Opener())
+    assert snapshot.error is None
+    assert snapshot.expiration is None
+    assert snapshot.source_url == "https://rdap.registry.example/com/v1/domain/example.com"
+    found, diagnostics = check_rdap(snapshot, datetime(2026, 12, 2, tzinfo=UTC))
+    assert diagnostics == []
+    assert [item.id for item in found] == ["CASTALIA-RDAP-005"]
+    assert snapshot.source_url in found[0].evidence[-1]
+
+
+@pytest.mark.parametrize("failure", ["http-404", "offline", "not-json", "http-only", "unknown-tld"])
+def test_bootstrap_failure_falls_back_and_is_not_a_missing_date(failure):
+    seen: list[str] = []
+    fallback = "https://rdap.iana.org/domain/example.com"
+    if failure == "http-only":
+        fallback = "https://rdap.iana.org/domain/example.zz"
+    if failure == "unknown-tld":
+        fallback = "https://rdap.iana.org/domain/example.example"
 
     class Opener:
         def open(self, request, timeout):
@@ -263,19 +334,52 @@ def test_bootstrap_failure_is_not_reported_as_no_expiration(failure):
             if failure == "offline":
                 raise urllib.error.URLError("offline")
             if failure == "not-json":
-                return Response(b"<!doctype html>")
-            return Response(bootstrap)
+                return _Body(b"<!doctype html>", request.full_url)
+            if request.full_url == "https://data.iana.org/rdap/dns.json":
+                return _Body(_BOOTSTRAP, request.full_url)
+            raise urllib.error.HTTPError(request.full_url, 404, "missing", hdrs=None, fp=None)
 
-    domain = "example.zz" if failure == "http-only" else "example.com"
+    domain = "example.com"
+    if failure == "http-only":
+        domain = "example.zz"
+    if failure == "unknown-tld":
+        domain = "example.example"
     snapshot = lookup_rdap(domain, opener=Opener())
-    assert seen == ["https://data.iana.org/rdap/dns.json"]
-    assert "rdap.iana.org" not in seen[0]
+    assert seen[0] == "https://data.iana.org/rdap/dns.json"
+    assert seen[-1] == fallback
     assert snapshot.expiration is None
+    assert snapshot.source_url == fallback
     assert snapshot.error is not None
     assert "not graded" in snapshot.error
+    assert fallback in snapshot.error
     found, diagnostics = check_rdap(snapshot, datetime(2026, 12, 2, tzinfo=UTC))
     assert found == []
     assert diagnostics == [snapshot.error]
+
+
+def test_fallback_success_cites_the_url_that_answered():
+    seen: list[str] = []
+    answered = "https://rdap.iana.org/domain/example.zz"
+
+    class Opener:
+        def open(self, request, timeout):
+            seen.append(request.full_url)
+            if request.full_url == "https://data.iana.org/rdap/dns.json":
+                return _Body(_BOOTSTRAP, request.full_url)
+            assert request.full_url == answered
+            return _Body(_DOMAIN, answered)
+
+    snapshot = lookup_rdap("example.zz", opener=Opener())
+    assert seen == ["https://data.iana.org/rdap/dns.json", answered]
+    assert snapshot.error is None
+    assert snapshot.source_url == answered
+    assert snapshot.expiration is not None
+    assert snapshot.expiration.isoformat().startswith("2028-02-24")
+    found, diagnostics = check_rdap(snapshot, datetime(2026, 12, 2, tzinfo=UTC))
+    assert diagnostics == []
+    assert [item.id for item in found] == ["CASTALIA-RDAP-OK"]
+    assert any("2028-02-24" in line for line in found[0].evidence)
+    assert any(answered in line for line in found[0].evidence)
 
 
 @pytest.mark.parametrize(

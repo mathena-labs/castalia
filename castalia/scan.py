@@ -133,5 +133,8 @@ def _sources(domain: str, selectors: list[str]) -> list[str]:
         f"DNS CAA at {domain}",
         f"DNS DS, DNSKEY, and SOA at {domain} (DNSSEC)",
         f"One HTTPS GET of https://{domain}/ on port 443",
-        f"RDAP https://rdap.iana.org/domain/{domain}",
+        (
+            f"RDAP for {domain} from the IANA bootstrap file "
+            f"(https://rdap.iana.org/domain/{domain} only when that file names no HTTPS registry)"
+        ),
     ]

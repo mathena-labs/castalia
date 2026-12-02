@@ -22,6 +22,7 @@ from castalia.parse import (
     parse_http_message,
     parse_rdap_payload,
     peer_from_der,
+    rdap_failure,
     trust_from_verify_error,
 )
 
@@ -188,6 +189,7 @@ def fetch_page(domain: str, *, exchange: Any = _exchange) -> PageFetch:
 
 
 IANA_RDAP_BOOTSTRAP = "https://data.iana.org/rdap/dns.json"
+IANA_RDAP_FALLBACK = "https://rdap.iana.org/domain/"
 
 
 def rdap_base_for(domain: str, bootstrap: dict) -> str | None:
@@ -217,8 +219,8 @@ def rdap_base_for(domain: str, bootstrap: dict) -> str | None:
     return best[1] if best[1].endswith("/") else best[1] + "/"
 
 
-def _rdap_base(domain: str, active: Any) -> tuple[str | None, str | None]:
-    """Find the registry base URL. rdap.iana.org returns 404 for ordinary domains."""
+def _rdap_base(domain: str, active: Any) -> str | None:
+    """HTTPS registry base from the IANA bootstrap file, or None when it cannot be used."""
     request = urllib.request.Request(
         IANA_RDAP_BOOTSTRAP,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
@@ -226,36 +228,21 @@ def _rdap_base(domain: str, active: Any) -> tuple[str | None, str | None]:
     try:
         with active.open(request, timeout=RDAP_TIMEOUT) as response:
             raw = response.read(MAX_RDAP_BYTES + 1)
-    except urllib.error.HTTPError as exc:
-        return None, (
-            f"The registration service returned HTTP {exc.code}. Domain expiry was not graded."
-        )
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return None, "The registration lookup did not answer. Domain expiry was not graded."
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+        return None
     if len(raw) > MAX_RDAP_BYTES:
-        return None, "The registration record was unexpectedly large. Domain expiry was not graded."
+        return None
     try:
         bootstrap = json.loads(raw)
     except (UnicodeDecodeError, ValueError):
-        return None, "The registration service did not return JSON. Domain expiry was not graded."
+        return None
     if not isinstance(bootstrap, dict):
-        return None, (
-            "The registration service returned an unexpected document. Domain expiry was not graded."
-        )
-    base = rdap_base_for(domain, bootstrap)
-    if base is None:
-        return None, (
-            "No HTTPS registry RDAP service was published for this domain. Domain expiry was not graded."
-        )
-    return base, None
+        return None
+    return rdap_base_for(domain, bootstrap)
 
 
-def lookup_rdap(domain: str, *, opener: Any | None = None) -> RdapSnapshot:
-    active = opener or urllib.request.build_opener(_RdapRedirect())
-    base, problem = _rdap_base(domain, active)
-    if base is None:
-        return RdapSnapshot(source_url=IANA_RDAP_BOOTSTRAP, error=problem)
-    url = f"{base}domain/{domain}"
+def _fetch_rdap(url: str, active: Any) -> RdapSnapshot:
+    """GET one RDAP URL. An HTTP or document error is a failed lookup, not an empty record."""
     request = urllib.request.Request(
         url,
         headers={"User-Agent": USER_AGENT, "Accept": "application/rdap+json, application/json"},
@@ -263,26 +250,30 @@ def lookup_rdap(domain: str, *, opener: Any | None = None) -> RdapSnapshot:
     )
     try:
         with active.open(request, timeout=RDAP_TIMEOUT) as response:
-            final = response.geturl()
+            final = response.geturl() or url
             body = response.read(MAX_RDAP_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return RdapSnapshot(source_url=url)
-        return RdapSnapshot(
-            source_url=url,
-            error=f"The registration service returned HTTP {exc.code}. Domain expiry was not graded.",
-        )
+        answered = exc.geturl() or url
+        return rdap_failure(answered, f"The registration service returned HTTP {exc.code}.")
     except (urllib.error.URLError, TimeoutError, OSError):
-        return RdapSnapshot(
-            source_url=url,
-            error="The registration lookup did not answer. Domain expiry was not graded.",
-        )
+        return rdap_failure(url, "The registration lookup did not answer.")
     if len(body) > MAX_RDAP_BYTES:
-        return RdapSnapshot(
-            source_url=url,
-            error="The registration record was unexpectedly large. Domain expiry was not graded.",
-        )
+        return rdap_failure(final, "The registration record was unexpectedly large.")
     return parse_rdap_payload(body, final)
+
+
+def lookup_rdap(domain: str, *, opener: Any | None = None) -> RdapSnapshot:
+    """Read the registry RDAP record for one domain.
+
+    The IANA bootstrap file names the HTTPS base for the TLD. rdap.iana.org is
+    used only when that file does not yield a base. The snapshot cites the URL
+    that answered.
+    """
+    active = opener or urllib.request.build_opener(_RdapRedirect())
+    base = _rdap_base(domain, active)
+    if base is None:
+        return _fetch_rdap(f"{IANA_RDAP_FALLBACK}{domain}", active)
+    return _fetch_rdap(f"{base}domain/{domain}", active)
 
 
 class _RdapRedirect(urllib.request.HTTPRedirectHandler):

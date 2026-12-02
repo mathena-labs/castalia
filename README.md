@@ -1,4 +1,4 @@
-![Castalia banner placeholder](docs/assets/castalia-banner.png)
+![Castalia banner: a wireframe figure holds a shield marked A beside a small shop, next to the word Castalia](docs/assets/castalia-banner.png)
 
 # Castalia
 
@@ -13,7 +13,7 @@ Castalia writes a free, plain-English security posture report for a small-busine
 
 It is part of the Phylakes, Mathena Labs' family of open-source security tools. You name a domain you own, or one you are allowed to check. Castalia reads the public mail settings, the site's certificate, the homepage's basic protections, and the date the domain name expires. It then writes a letter grade and a short list of fixes you can forward to the person who runs the site.
 
-**Defensive use only.** Castalia will not run until you pass `--i-own-this` or `--authorized`. The banner above is a placeholder. The final artwork replaces `docs/assets/castalia-banner.png`.
+**Defensive use only.** Castalia will not run until you pass `--i-own-this` or `--authorized`.
 
 ## Why it matters
 

@@ -5,6 +5,7 @@ Tests inject records into the check functions and do not need this module.
 
 from __future__ import annotations
 
+import json
 import socket
 import ssl
 import urllib.error
@@ -186,14 +187,80 @@ def fetch_page(domain: str, *, exchange: Any = _exchange) -> PageFetch:
     )
 
 
+IANA_RDAP_BOOTSTRAP = "https://data.iana.org/rdap/dns.json"
+
+
+def rdap_base_for(domain: str, bootstrap: dict) -> str | None:
+    """Pick the HTTPS RDAP base URL for a domain from the IANA bootstrap file (RFC 9224)."""
+    if not isinstance(bootstrap, dict):
+        return None
+    labels = domain.lower().rstrip(".").split(".")
+    best: tuple[int, str] | None = None
+    services = bootstrap.get("services", [])
+    if not isinstance(services, list):
+        return None
+    for service in services:
+        if not isinstance(service, list) or len(service) < 2:
+            continue
+        suffixes, urls = service[0], service[1]
+        if not isinstance(suffixes, (list, tuple)) or not isinstance(urls, (list, tuple)):
+            continue
+        https = [url for url in urls if isinstance(url, str) and url.lower().startswith("https://")]
+        if not https:
+            continue
+        for suffix in suffixes:
+            parts = str(suffix).lower().split(".")
+            if labels[-len(parts):] == parts and (best is None or len(parts) > best[0]):
+                best = (len(parts), https[0])
+    if best is None:
+        return None
+    return best[1] if best[1].endswith("/") else best[1] + "/"
+
+
+def _rdap_base(domain: str, active: Any) -> tuple[str | None, str | None]:
+    """Find the registry base URL. rdap.iana.org returns 404 for ordinary domains."""
+    request = urllib.request.Request(
+        IANA_RDAP_BOOTSTRAP,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    )
+    try:
+        with active.open(request, timeout=RDAP_TIMEOUT) as response:
+            raw = response.read(MAX_RDAP_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        return None, (
+            f"The registration service returned HTTP {exc.code}. Domain expiry was not graded."
+        )
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None, "The registration lookup did not answer. Domain expiry was not graded."
+    if len(raw) > MAX_RDAP_BYTES:
+        return None, "The registration record was unexpectedly large. Domain expiry was not graded."
+    try:
+        bootstrap = json.loads(raw)
+    except (UnicodeDecodeError, ValueError):
+        return None, "The registration service did not return JSON. Domain expiry was not graded."
+    if not isinstance(bootstrap, dict):
+        return None, (
+            "The registration service returned an unexpected document. Domain expiry was not graded."
+        )
+    base = rdap_base_for(domain, bootstrap)
+    if base is None:
+        return None, (
+            "No HTTPS registry RDAP service was published for this domain. Domain expiry was not graded."
+        )
+    return base, None
+
+
 def lookup_rdap(domain: str, *, opener: Any | None = None) -> RdapSnapshot:
-    url = f"https://rdap.iana.org/domain/{domain}"
+    active = opener or urllib.request.build_opener(_RdapRedirect())
+    base, problem = _rdap_base(domain, active)
+    if base is None:
+        return RdapSnapshot(source_url=IANA_RDAP_BOOTSTRAP, error=problem)
+    url = f"{base}domain/{domain}"
     request = urllib.request.Request(
         url,
         headers={"User-Agent": USER_AGENT, "Accept": "application/rdap+json, application/json"},
         method="GET",
     )
-    active = opener or urllib.request.build_opener(_RdapRedirect())
     try:
         with active.open(request, timeout=RDAP_TIMEOUT) as response:
             final = response.geturl()
@@ -230,6 +297,21 @@ class _RdapRedirect(urllib.request.HTTPRedirectHandler):
 class DnsLive:
     def lookup(self, name: str, rdtype: str) -> DnsAnswer:
         return query_dns(name, rdtype)
+
+    def healthy(self, domain: str) -> bool:
+        """Every TLD publishes NS records. A resolver that cannot return them is filtering
+        (some sandboxes, captive portals, and corporate DNS answer only A records), and every
+        "no record" finding from it would be wrong."""
+        import dns.exception
+
+        tld = domain.rstrip(".").rsplit(".", 1)[-1]
+        if not tld:
+            return False
+        try:
+            probe = query_dns(f"{tld}.", "NS")
+        except (OSError, dns.exception.DNSException):
+            return False
+        return probe.rcode == "NOERROR" and bool(probe.data)
 
 
 class PageLive:

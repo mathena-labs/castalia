@@ -165,6 +165,16 @@ def check(
         raise typer.Exit(code=1) from exc
 
     dns, page, rdap = live_clients()
+    healthy = getattr(dns, "healthy", None)
+    if healthy is not None and not healthy(target.ascii_domain):
+        typer.echo(
+            "castalia: this machine's DNS resolver did not return basic records (NS for the "
+            "top-level domain), so SPF, DMARC, DKIM, CAA, and DNSSEC results would be wrong. "
+            "Castalia stopped instead of reporting records as missing. Try another network "
+            "or resolver.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
     report = run_check(
         target,
         selectors=selectors,

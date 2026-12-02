@@ -1,0 +1,204 @@
+{
+  "version": "0.1.0",
+  "domain": "northwind-bakery.example",
+  "ascii_domain": "northwind-bakery.example",
+  "checked_at": "2026-12-02T00:00:00Z",
+  "authorized": true,
+  "grade": {
+    "letter": "D",
+    "score": 60,
+    "label": "Important gaps",
+    "summary": "Several important protections are missing or close to a deadline. Work the list at the top before the smaller notes."
+  },
+  "observations": [
+    {
+      "id": "CASTALIA-DMARC-001",
+      "status": "fail",
+      "severity": "high",
+      "title": "No DMARC record tells inboxes what to do with fake mail",
+      "why": "DMARC is a note you publish so other companies know what to do when a message claims to be from you but fails SPF or DKIM. Without it, a stranger can often send mail that looks like yours.",
+      "fix": "Ask your email host to add a DMARC record. Send them this: \"Please publish a TXT record at _dmarc.ourdomain with v=DMARC1; p=none; rua=mailto:dmarc@ourdomain. After a few weeks of reports look normal, change p=none to p=quarantine.\" Starting with p=none lets you see reports before anything is blocked.",
+      "who": "The company that hosts your email. If they ask you to add a DNS record, the company that hosts your DNS can publish it.",
+      "evidence": [
+        "No TXT record at _dmarc.northwind-bakery.example starts with v=DMARC1."
+      ]
+    },
+    {
+      "id": "CASTALIA-RDAP-002",
+      "status": "fail",
+      "severity": "high",
+      "title": "The domain name expires within 14 days",
+      "why": "When a domain expires, the website and email stop working. Fourteen days is a short window if a card on file has failed.",
+      "fix": "Sign in at the company you bought the domain from and renew it, then turn on auto-renew. Send them this if you cannot find the button: \"Please renew this domain and confirm auto-renew is on.\"",
+      "who": "The company you bought the domain name from.",
+      "evidence": [
+        "Registrar: Example Registrar",
+        "Expiration: 2026-12-14",
+        "Status: active",
+        "Source: https://rdap.iana.org/domain/northwind-bakery.example"
+      ]
+    },
+    {
+      "id": "CASTALIA-TLS-003",
+      "status": "fail",
+      "severity": "high",
+      "title": "The certificate expires within 14 days",
+      "why": "There is still a padlock today. If nobody renews the certificate, browsers will start warning visitors when the date passes.",
+      "fix": "Ask your web host to renew it this week and to confirm automatic renewal is on. Send them this: \"Our certificate expires within 14 days. Please renew it now.\"",
+      "who": "The company that hosts your website, or whoever edits the site.",
+      "evidence": [
+        "Certificate end date 2026-12-12, TLSv1.3. Signature sha256WithRSAEncryption."
+      ]
+    },
+    {
+      "id": "CASTALIA-HDR-001",
+      "status": "fail",
+      "severity": "medium",
+      "title": "Browsers are not told to stay on HTTPS",
+      "why": "Strict-Transport-Security asks browsers to keep using HTTPS for this site, including the next visit. Without it, a person on a shared network can sometimes be steered back to an unencrypted copy.",
+      "fix": "Ask your web host or the person who edits the site to send a Strict-Transport-Security header. Send them this: \"Please add Strict-Transport-Security: max-age=15552000; includeSubDomains on the HTTPS site, after you confirm HTTP redirects to HTTPS.\"",
+      "who": "The company that hosts your website, or whoever edits the site.",
+      "evidence": [
+        "Strict-Transport-Security was not sent."
+      ]
+    },
+    {
+      "id": "CASTALIA-HDR-003",
+      "status": "fail",
+      "severity": "medium",
+      "title": "The homepage can be framed by another site",
+      "why": "X-Frame-Options or a Content-Security-Policy frame-ancestors directive stops other sites from putting your page inside their own page. That trick is used to fool people into clicking something they did not mean to click.",
+      "fix": "Ask whoever edits the site to add one of these headers. Send them this: \"Please add X-Frame-Options: SAMEORIGIN, or a Content-Security-Policy with frame-ancestors 'self'.\"",
+      "who": "The company that hosts your website, or whoever edits the site.",
+      "evidence": [
+        "No X-Frame-Options or frame-ancestors."
+      ]
+    },
+    {
+      "id": "CASTALIA-SPF-004",
+      "status": "fail",
+      "severity": "medium",
+      "title": "Your SPF record only soft-fails strangers",
+      "why": "The term ~all means \"this sender looks unauthorized, but you may still deliver the message.\" Many fake messages still arrive. -all asks receivers to reject them.",
+      "fix": "When you are sure every real sender is listed, ask your email host to change ~all to -all. Send them this: \"Please change our SPF record from ~all to -all.\" If a newsletter or shop tool sends mail for you, add it before you make that change.",
+      "who": "The company that hosts your email. If they ask you to add a DNS record, the company that hosts your DNS can publish it.",
+      "evidence": [
+        "v=spf1 include:_spf.google.com ~all"
+      ]
+    },
+    {
+      "id": "CASTALIA-CAA-001",
+      "status": "fail",
+      "severity": "low",
+      "title": "No CAA record says which company may issue your certificate",
+      "why": "CAA is a short DNS note naming the certificate authorities allowed to mint a certificate for your domain. Without it, any authority your host can reach is allowed to try.",
+      "fix": "Ask the person who buys your certificate which authority they use, then ask your DNS host to publish a CAA record for that name only. Let's Encrypt, for example, is letsencrypt.org. Send them this: \"Please add a CAA issue record for the certificate authority we actually use.\"",
+      "who": "Whoever edits your DNS records. That is often your web host or a DNS company.",
+      "evidence": [
+        "No CAA record at northwind-bakery.example."
+      ]
+    },
+    {
+      "id": "CASTALIA-DNSSEC-001",
+      "status": "fail",
+      "severity": "low",
+      "title": "DNSSEC is not published for this domain",
+      "why": "DNSSEC lets resolvers check that your DNS answers were not altered on the way. Many small-business hosts still do not sign zones. Turning it on is worth doing when your DNS host supports it cleanly. A broken setup is worse than none, so this stays a low item.",
+      "fix": "Ask your DNS host whether they can sign the zone and publish a DS record at the registrar. Send them this: \"Please enable DNSSEC and give me the DS record to add at the registrar.\"",
+      "who": "Whoever edits your DNS records. That is often your web host or a DNS company.",
+      "evidence": [
+        "No DS record and no DNSKEY record."
+      ]
+    },
+    {
+      "id": "CASTALIA-HDR-005",
+      "status": "fail",
+      "severity": "low",
+      "title": "No Content-Security-Policy is published",
+      "why": "Content-Security-Policy tells the browser which scripts and frames the page expected to load. It is a useful lock, and a mistaken policy can also break a page, so this stays a low item until someone can test it.",
+      "fix": "Ask whoever edits the site to add a policy that matches how the site is built, including frame-ancestors. Send them this: \"Please add a Content-Security-Policy and test the homepage, the cart, and any embedded forms before it is enforced.\"",
+      "who": "The company that hosts your website, or whoever edits the site.",
+      "evidence": [
+        "Content-Security-Policy was not sent."
+      ]
+    },
+    {
+      "id": "CASTALIA-HDR-006",
+      "status": "fail",
+      "severity": "low",
+      "title": "No Referrer-Policy is published",
+      "why": "Referrer-Policy controls how much of your address is sent when a visitor clicks onward to another site. A tight policy avoids leaking the full path of a private page.",
+      "fix": "Ask whoever edits the site to add a policy. Send them this: \"Please add Referrer-Policy: strict-origin-when-cross-origin.\"",
+      "who": "The company that hosts your website, or whoever edits the site.",
+      "evidence": [
+        "Referrer-Policy was not sent."
+      ]
+    },
+    {
+      "id": "CASTALIA-HDR-007",
+      "status": "info",
+      "severity": "info",
+      "title": "The server names the software it runs",
+      "why": "A Server or X-Powered-By header tells the public which software answered. Hiding it is a small bit of tidiness. It is not a lock, and Castalia does not treat it as an emergency.",
+      "fix": "If the header is easy to turn off, ask your host to remove the version number. Spend your time on the higher items first.",
+      "who": "The company that hosts your website, or whoever edits the site.",
+      "evidence": [
+        "Server: nginx/1.18.0"
+      ]
+    },
+    {
+      "id": "CASTALIA-DKIM-OK",
+      "status": "pass",
+      "severity": "info",
+      "title": "DKIM selector google is published",
+      "why": "A key is published for the selector you named, and it is not marked as testing or revoked.",
+      "fix": "No action needed.",
+      "who": "",
+      "evidence": [
+        "A DKIM key is published for selector google."
+      ]
+    },
+    {
+      "id": "CASTALIA-HDR-XCTO-OK",
+      "status": "pass",
+      "severity": "info",
+      "title": "Browsers are told not to guess file types",
+      "why": "X-Content-Type-Options is nosniff.",
+      "fix": "No action needed.",
+      "who": "",
+      "evidence": [
+        "X-Content-Type-Options: nosniff"
+      ]
+    },
+    {
+      "id": "CASTALIA-HTTP-OK",
+      "status": "pass",
+      "severity": "info",
+      "title": "The homepage answered over HTTPS",
+      "why": "One ordinary GET of / returned a success status and stayed on HTTPS.",
+      "fix": "No action needed.",
+      "who": "",
+      "evidence": [
+        "HTTP 200 for https://northwind-bakery.example/"
+      ]
+    }
+  ],
+  "notes": [],
+  "diagnostics": [],
+  "incomplete": false,
+  "sources": [
+    "DNS TXT at northwind-bakery.example (SPF)",
+    "DNS TXT at _dmarc.northwind-bakery.example (DMARC)",
+    "DNS TXT at google._domainkey.northwind-bakery.example (DKIM selector google)",
+    "DNS CAA at northwind-bakery.example",
+    "DNS DS, DNSKEY, and SOA at northwind-bakery.example (DNSSEC)",
+    "One HTTPS GET of https://northwind-bakery.example/ on port 443",
+    "RDAP https://rdap.iana.org/domain/northwind-bakery.example"
+  ],
+  "dkim_selectors": [
+    "google"
+  ],
+  "fail_on": "none",
+  "failed": false,
+  "tool": "castalia"
+}

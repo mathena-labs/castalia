@@ -1,0 +1,50 @@
+name: New check
+description: Propose a passive check that can land in the report.
+title: "check: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Checks have to stay inside the v0.1 budget: DNS for the named domain, the one homepage request, or the one RDAP lookup. Read `docs/checks.md`. Use a `.example` name in every sample.
+  - type: input
+    id: check_id
+    attributes:
+      label: Suggested id
+      description: For example CASTALIA-HDR-008 or CASTALIA-SPF-008.
+      placeholder: CASTALIA-SPF-008
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Suggested severity
+      options:
+        - critical
+        - high
+        - medium
+        - low
+        - info
+    validations:
+      required: true
+  - type: textarea
+    id: catches
+    attributes:
+      label: What it should catch
+      description: One or two sentences an owner can understand, and why it matters to a small business.
+    validations:
+      required: true
+  - type: textarea
+    id: passive
+    attributes:
+      label: Why this stays passive
+      description: Which public record it reads, and which extra requests it does not make.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Suggested fix text
+      description: The sentence Castalia should give the owner, including who can do the work.
+    validations:
+      required: true

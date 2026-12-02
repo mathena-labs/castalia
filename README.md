@@ -103,7 +103,7 @@ Trust comes from the computer you run Castalia on. A certificate your own machin
 | CASTALIA-RDAP-004 | low | The domain expires within 60 days |
 | CASTALIA-RDAP-005 | info | The public record has no expiration date |
 
-The date comes from one RDAP lookup, starting at the IANA bootstrap and following HTTPS redirects to the registry for that domain. Contact cards in the registration record are not copied into the report. Some country-code registries do not publish an expiration date. Castalia says so, and it does not invent one.
+The date comes from the IANA RDAP bootstrap file at `https://data.iana.org/rdap/dns.json`. Castalia uses the HTTPS registry published there for that domain's ending, then follows up to four HTTPS redirects. `https://rdap.iana.org/domain/<name>` is used only when the file does not name an HTTPS registry. A 404 or an error document is a lookup that did not answer: the grade is partial, and Castalia does not claim the record has no expiration date. When a registry record does answer and simply has no expiration event, Castalia says so. The report cites the URL that answered. Contact cards in the registration record are not copied into the report.
 
 ## What it never does
 
@@ -111,7 +111,7 @@ The date comes from one RDAP lookup, starting at the IANA bootstrap and followin
 - It does not scan ports, crawl the site, guess paths, or try passwords.
 - It does not guess DKIM selectors.
 - It does not request a second page, and it does not follow a redirect to a different site.
-- It does not check any domain other than the one you named. The RDAP redirect is the registry for that name.
+- It does not check any domain other than the one you named. The RDAP bootstrap file names the registry for that name. `rdap.iana.org` is contacted only when the file does not name an HTTPS registry.
 - It does not save the homepage, and it does not send the report anywhere.
 - It does not search leak sites or other people's systems for secrets.
 

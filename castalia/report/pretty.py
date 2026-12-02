@@ -35,6 +35,9 @@ def render_pretty(report: Report) -> str:
         lines.append("IN GOOD SHAPE")
         for item in report.passes():
             lines.append(f"OK        {item.title}")
+            for detail in item.evidence:
+                for wrapped in _wrap(detail, 88):
+                    lines.append(f"           {wrapped}")
         lines.append("")
     for note in report.notes:
         lines.append(f"NOTE      {note}")

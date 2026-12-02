@@ -204,19 +204,25 @@ def signature_oid(der: bytes | None) -> str | None:
         return None
 
 
+def rdap_failure(source_url: str | None, reason: str) -> RdapSnapshot:
+    """A registration lookup that answered with an error, or did not answer."""
+    cited = source_url or "the registration service"
+    return RdapSnapshot(
+        source_url=source_url,
+        error=f"{reason} Source: {cited}. Domain expiry was not graded.",
+    )
+
+
 def parse_rdap_payload(body: bytes, source_url: str | None) -> RdapSnapshot:
     try:
         payload = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return RdapSnapshot(
-            source_url=source_url,
-            error="The registration service did not return JSON. Domain expiry was not graded.",
-        )
+        return rdap_failure(source_url, "The registration service did not return JSON.")
     if not isinstance(payload, dict):
-        return RdapSnapshot(
-            source_url=source_url,
-            error="The registration service returned an unexpected document. Domain expiry was not graded.",
-        )
+        return rdap_failure(source_url, "The registration service returned an unexpected document.")
+    error_code = payload.get("errorCode")
+    if error_code is not None and str(payload.get("objectClassName", "")).lower() != "domain":
+        return rdap_failure(source_url, f"The registration service returned an error ({error_code}).")
     expiration = None
     for event in payload.get("events") or []:
         if not isinstance(event, dict):

@@ -9,7 +9,7 @@ Castalia is a passive snapshot of one domain you are allowed to check. This page
 3. It opens TCP port 443 and sends one `GET /` with a normal browser-style `User-Agent`. It keeps the status line and the headers. It discards the body.
 4. If that reply redirects to `http://`, or to another hostname, it stops. It does not fetch the next URL.
 5. If the certificate fails verification, it opens port 443 once more, reads the certificate, and does not send an HTTP request on that connection.
-6. It requests the domain's RDAP record. It reads the IANA RDAP bootstrap file (`https://data.iana.org/rdap/dns.json`), chooses the HTTPS registry for that name's TLD, and follows up to four HTTPS redirects. An HTTP registry URL is not used.
+6. It requests the domain's RDAP record. It reads the IANA RDAP bootstrap file (`https://data.iana.org/rdap/dns.json`) and chooses the HTTPS registry for that name's TLD. `https://rdap.iana.org/domain/<name>` is used only when that file does not name an HTTPS registry. It follows up to four HTTPS redirects. An HTTP registry URL in the bootstrap file is not used. A 404 or an RDAP error document is a lookup that did not answer. It is not treated as a record with no expiration date, and the report cites the URL that answered. A registration record that answers and simply has no expiration event is still `CASTALIA-RDAP-005`.
 
 Castalia also asks the resolver for NS records at the top-level domain before it grades any DNS answer. Every public top-level domain publishes them. If that answer does not arrive, Castalia stops with an error and does not grade the domain. A failed or filtering resolver would otherwise make SPF, DMARC, and DKIM look unpublished.
 

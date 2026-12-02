@@ -1,7 +1,20 @@
 import ssl
 import urllib.error
+from datetime import UTC, datetime
 
-from castalia.clients import ExchangeResult, _exchange, build_request, fetch_page, lookup_rdap, query_dns
+import pytest
+from castalia.checks import check_rdap
+from castalia.clients import (
+    DnsLive,
+    ExchangeResult,
+    _exchange,
+    build_request,
+    fetch_page,
+    lookup_rdap,
+    query_dns,
+    rdap_base_for,
+)
+from castalia.models import DnsAnswer
 from castalia.parse import parse_http_message
 
 
@@ -150,10 +163,14 @@ def test_rdap_parser_is_used_and_http_404_is_an_empty_record():
         b'"status":["active"],"entities":[{"roles":["registrar"],"vcardArray":["vcard",'
         b'[["fn",{},"text","Example Registrar"],["email",{},"text","hidden@example"]]]}]}'
     )
+    bootstrap = (
+        b'{"services":[[["com","net"],["https://rdap.registry.example/com/v1/"]],'
+        b'[["org"],["https://rdap.other.example/"]]]}'
+    )
 
     class Response:
-        def __init__(self):
-            self._body = body
+        def __init__(self, payload=None):
+            self._body = body if payload is None else payload
 
         def geturl(self):
             return "https://rdap.example/domain/example.com"
@@ -170,19 +187,139 @@ def test_rdap_parser_is_used_and_http_404_is_an_empty_record():
     class Opener:
         def open(self, request, timeout):
             assert request.get_method() == "GET"
-            assert request.full_url == "https://rdap.iana.org/domain/example.com"
+            if request.full_url == "https://data.iana.org/rdap/dns.json":
+                return Response(bootstrap)
+            assert request.full_url == "https://rdap.registry.example/com/v1/domain/example.com"
             return Response()
 
     snapshot = lookup_rdap("example.com", opener=Opener())
     assert snapshot.registrar == "Example Registrar"
     assert snapshot.expiration is not None
     assert snapshot.expiration.year == 2027
+    assert snapshot.source_url == "https://rdap.example/domain/example.com"
     assert "hidden@example" not in snapshot.model_dump_json()
+    found, diagnostics = check_rdap(snapshot, datetime(2026, 1, 1, tzinfo=UTC))
+    assert diagnostics == []
+    assert [item.id for item in found] == ["CASTALIA-RDAP-OK"]
 
     class Missing(Opener):
         def open(self, request, timeout):
+            if request.full_url == "https://data.iana.org/rdap/dns.json":
+                return Response(bootstrap)
             raise urllib.error.HTTPError(request.full_url, 404, "missing", hdrs=None, fp=None)
 
     empty = lookup_rdap("example.com", opener=Missing())
     assert empty.error is None
     assert empty.expiration is None
+
+
+def test_rdap_bootstrap_picks_the_tld_registry():
+    bootstrap = {
+        "services": [
+            [["com", "net"], ["http://insecure.example/", "https://rdap.verisign.example/com/v1/"]],
+            [["ai"], ["https://rdap.ai.example/rdap"]],
+            [["uk"], ["https://rdap.uk.example/"]],
+            [["co.uk"], ["https://rdap.uk.example/co/"]],
+            [["zz"], ["http://insecure-only.example/"]],
+        ]
+    }
+    assert rdap_base_for("example.com", bootstrap) == "https://rdap.verisign.example/com/v1/"
+    assert rdap_base_for("example.net", bootstrap) == "https://rdap.verisign.example/com/v1/"
+    assert rdap_base_for("shop.example.ai", bootstrap) == "https://rdap.ai.example/rdap/"
+    assert rdap_base_for("shop.example.co.uk", bootstrap) == "https://rdap.uk.example/co/"
+    assert rdap_base_for("example.uk", bootstrap) == "https://rdap.uk.example/"
+    assert rdap_base_for("example.zz", bootstrap) is None
+
+
+@pytest.mark.parametrize("failure", ["http-404", "offline", "not-json", "http-only"])
+def test_bootstrap_failure_is_not_reported_as_no_expiration(failure):
+    seen: list[str] = []
+    bootstrap = (
+        b'{"services":[[["zz"],["http://rdap.example/rdap/"]],'
+        b'[["com"],["https://rdap.registry.example/com/v1/"]]]}'
+    )
+
+    class Response:
+        def __init__(self, payload: bytes):
+            self._body = payload
+
+        def geturl(self):
+            return "https://data.iana.org/rdap/dns.json"
+
+        def read(self, limit):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class Opener:
+        def open(self, request, timeout):
+            seen.append(request.full_url)
+            if failure == "http-404":
+                raise urllib.error.HTTPError(request.full_url, 404, "missing", hdrs=None, fp=None)
+            if failure == "offline":
+                raise urllib.error.URLError("offline")
+            if failure == "not-json":
+                return Response(b"<!doctype html>")
+            return Response(bootstrap)
+
+    domain = "example.zz" if failure == "http-only" else "example.com"
+    snapshot = lookup_rdap(domain, opener=Opener())
+    assert seen == ["https://data.iana.org/rdap/dns.json"]
+    assert "rdap.iana.org" not in seen[0]
+    assert snapshot.expiration is None
+    assert snapshot.error is not None
+    assert "not graded" in snapshot.error
+    found, diagnostics = check_rdap(snapshot, datetime(2026, 12, 2, tzinfo=UTC))
+    assert found == []
+    assert diagnostics == [snapshot.error]
+
+
+@pytest.mark.parametrize(
+    ("rcode", "data", "expected"),
+    [
+        ("NOERROR", ["a.gtld-servers.net."], True),
+        ("NOERROR", [], False),
+        ("NOANSWER", [], False),
+        ("NXDOMAIN", [], False),
+        ("SERVFAIL", [], False),
+        ("TIMEOUT", [], False),
+        ("REFUSED", [], False),
+    ],
+)
+def test_resolver_health_follows_the_tld_ns_probe(monkeypatch, rcode, data, expected):
+    def fake_query(name, rdtype, *, resolver=None):
+        assert (name, rdtype) == ("com.", "NS")
+        return DnsAnswer(name=name, rdtype=rdtype, rcode=rcode, data=list(data))
+
+    monkeypatch.setattr("castalia.clients.query_dns", fake_query)
+    assert DnsLive().healthy("example.com") is expected
+
+
+def test_the_probe_uses_the_top_level_domain(monkeypatch):
+    seen = []
+
+    def fake_query(name, rdtype, *, resolver=None):
+        seen.append((name, rdtype))
+        return DnsAnswer(name=name, rdtype=rdtype, rcode="NOERROR", data=["ns.example."])
+
+    monkeypatch.setattr("castalia.clients.query_dns", fake_query)
+    assert DnsLive().healthy("www.example.co.uk") is True
+    assert seen == [("uk.", "NS")]
+
+
+def test_resolver_exceptions_count_as_unhealthy(monkeypatch):
+    import dns.exception
+
+    current = {}
+
+    def boom(name, rdtype, *, resolver=None):
+        raise current["exc"]
+
+    monkeypatch.setattr("castalia.clients.query_dns", boom)
+    for exc in (dns.exception.DNSException("filtered"), OSError("network down")):
+        current["exc"] = exc
+        assert DnsLive().healthy("example.com") is False

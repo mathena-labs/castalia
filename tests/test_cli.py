@@ -85,3 +85,37 @@ def test_explain_and_list_are_offline():
 
 def test_target_helper_matches_the_sample_domain():
     assert target().ascii_domain == "northwind-bakery.example"
+
+
+def test_a_filtering_resolver_stops_the_run_instead_of_reporting_missing_records(monkeypatch):
+    from castalia.clients import DnsLive
+    from castalia.models import DnsAnswer
+
+    seen = []
+
+    def fake_query(name, rdtype, *, resolver=None):
+        seen.append((name, rdtype))
+        return DnsAnswer(name=name, rdtype=rdtype, rcode="NOANSWER")
+
+    monkeypatch.setattr("castalia.clients.query_dns", fake_query)
+    monkeypatch.setattr("castalia.cli.live_clients", lambda: (DnsLive(), None, None))
+    result = runner.invoke(app, ["check", "example.com", "--i-own-this", "--no-write"])
+    combined = f"{result.output}{result.stderr or ''}"
+    assert result.exit_code == 1
+    assert seen == [("com.", "NS")]
+    assert "resolver" in combined
+    assert "network" in combined
+    assert "Grade" not in combined
+    assert "CASTALIA-" not in combined
+
+
+def test_a_working_resolver_probe_does_not_stop_the_run(monkeypatch):
+    now = datetime(2026, 12, 2, tzinfo=UTC)
+    dns, page, rdap = clean_clients(now)
+    dns.healthy = lambda domain: True
+    monkeypatch.setattr("castalia.cli.live_clients", lambda: (dns, page, rdap))
+    monkeypatch.setattr("castalia.cli.clock", lambda: now)
+    result = runner.invoke(app, ["check", "northwind-bakery.example", "--i-own-this", "--no-write"])
+    assert result.exit_code == 0, result.output
+    assert "grade A" in result.output
+    assert dns.calls

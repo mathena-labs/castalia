@@ -1,0 +1,46 @@
+name: Bug report
+description: Castalia crashed, graded something wrong, or wrote a report it should not have.
+title: "bug: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Include a domain only if you are allowed to share it. Do not paste customer data or ask Castalia to scan someone else's site.
+  - type: input
+    id: version
+    attributes:
+      label: Castalia version
+      description: Output of `castalia --version`.
+      placeholder: castalia 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command you ran
+      description: The exact command. A domain is fine when you are allowed to name it.
+      render: bash
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Exit code, the check id if one was wrong, and any error text.
+    validations:
+      required: true
+  - type: textarea
+    id: records
+    attributes:
+      label: Public records
+      description: The smallest DNS record, header, or date that shows the bug. Leave out anything that is not already public.
+      render: text
+    validations:
+      required: false
